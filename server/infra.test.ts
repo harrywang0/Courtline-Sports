@@ -6,6 +6,7 @@ import {
   createRateLimiter,
   envInt,
   mapLimit,
+  buildContentSecurityPolicy,
   parseTrustProxy,
   securityHeaders,
   TtlCache,
@@ -228,6 +229,21 @@ describe('createRateLimiter', () => {
     assert.equal(blocked.headers['RateLimit-Remaining'], '0');
   });
 
+  it('forgets clients within two windows of their last request', () => {
+    const clock = fakeClock();
+    const limiter = createRateLimiter({ windowMs: 60_000, max: 5, now: clock.now });
+    run(limiter, '1.1.1.1');
+    run(limiter, '2.2.2.2');
+    assert.equal(limiter.trackedClients(), 2);
+    clock.advance(60_000);
+    run(limiter, '3.3.3.3');
+    // The first two windows have ended and are swept; only the new client remains
+    assert.equal(limiter.trackedClients(), 1);
+    clock.advance(120_000);
+    run(limiter, '4.4.4.4');
+    assert.equal(limiter.trackedClients(), 1);
+  });
+
   it('tracks clients independently and resets after the window', () => {
     const clock = fakeClock();
     const limiter = createRateLimiter({ windowMs: 1000, max: 1, now: clock.now });
@@ -286,6 +302,28 @@ describe('securityHeaders', () => {
     // Firebase popup sign-in needs the popup to keep its opener
     assert.equal(headers['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
     assert.equal(headers['Strict-Transport-Security'], undefined);
+  });
+
+  it('sends the Content Security Policy only in production, built for the Firebase auth domain', () => {
+    const collect = (isProd: boolean) => {
+      const headers: Record<string, string> = {};
+      const res = { setHeader: (k: string, v: string) => void (headers[k] = v) } as unknown as Response;
+      securityHeaders(isProd, { authDomain: 'demo.firebaseapp.com' })({} as Request, res, (() => {}) as NextFunction);
+      return headers;
+    };
+    assert.equal(collect(false)['Content-Security-Policy'], undefined);
+    const csp = collect(true)['Content-Security-Policy'];
+    assert.match(csp, /frame-src https:\/\/demo\.firebaseapp\.com /);
+    assert.match(csp, /script-src 'self' https:\/\/apis\.google\.com/);
+    assert.doesNotMatch(csp, /frame-ancestors/);
+  });
+
+  it('allows what Firebase sign-in, Firestore and Google Fonts need', () => {
+    const csp = buildContentSecurityPolicy('demo.firebaseapp.com');
+    assert.match(csp, /connect-src [^;]*https:\/\/\*\.googleapis\.com/);
+    assert.match(csp, /frame-src [^;]*https:\/\/accounts\.google\.com/);
+    assert.match(csp, /font-src [^;]*https:\/\/fonts\.gstatic\.com/);
+    assert.match(csp, /object-src 'none'/);
   });
 
   it('adds HSTS only in production', () => {

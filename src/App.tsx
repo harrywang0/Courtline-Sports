@@ -1,7 +1,14 @@
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { Activity, GitCompare, LogOut, Moon, Sun, Users, X } from 'lucide-react';
+import {
+  deleteUser,
+  onAuthStateChanged,
+  reauthenticateWithPopup,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { Activity, GitCompare, Moon, Sun, Users, X } from 'lucide-react';
 import { FALLBACK_SEASON_LABEL, INITIAL_LIVE_GAMES, NBA_PLAYERS } from './data/nbaPlayers';
 import { auth, googleProvider } from './firebase/firebase';
 import {
@@ -9,7 +16,9 @@ import {
   clearLocalUserData,
   DEFAULT_PREFERENCES,
   DEFAULT_SAVED_COMPARISONS,
+  deleteCloudAccountData,
   deleteCloudComparison,
+  forgetAccountSyncState,
   getLocalDataOwner,
   isComparisonsDirty,
   isDefaultComparisonId,
@@ -68,6 +77,7 @@ import {
 import { LiveGameCenter } from './components/LiveGameCenter';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerDirectory } from './components/PlayerDirectory';
+import { AccountMenu } from './components/AccountMenu';
 import { PWAInstallButton } from './components/PWAInstallButton';
 
 // The Matchup screen and the player profile carry the charting library, so they load only when first opened
@@ -1033,13 +1043,65 @@ export default function App() {
       return;
     }
     // This browser may be shared: leave nothing of the signed-out account behind
+    resetLocalAccountState();
+    if (currentUser) clearComparisonsDirty(currentUser.uid);
+  };
+
+  /** Wipe this browser's copy of the account's preferences and comparisons and show the defaults again. */
+  const resetLocalAccountState = () => {
     clearLocalUserData();
     setLocalDataOwner(null);
-    if (currentUser) clearComparisonsDirty(currentUser.uid);
     prefsRef.current = DEFAULT_PREFERENCES;
     savedComparisonsRef.current = DEFAULT_SAVED_COMPARISONS;
     setPreferences(DEFAULT_PREFERENCES);
     setSavedComparisons(DEFAULT_SAVED_COMPARISONS);
+  };
+
+  /**
+   * Permanently delete the signed-in account: its Firestore data first, then the Firebase account itself.
+   * Google asks the person to confirm first; that also satisfies Firebase's rule that deleting an account
+   * needs a recent sign-in. Returns true once the account is gone.
+   */
+  const handleDeleteAccount = async (): Promise<boolean> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return false;
+    setAuthError(null);
+    try {
+      await reauthenticateWithPopup(currentUser, googleProvider);
+    } catch (err) {
+      const code = err instanceof FirebaseError ? err.code : '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthError("Couldn't confirm your Google account, so nothing was deleted. Please try again.");
+      }
+      return false;
+    }
+    // A pending preferences save must not recreate the profile after it is deleted
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    try {
+      await deleteCloudAccountData(currentUser);
+    } catch {
+      setAuthError("Couldn't delete your saved data, so nothing was deleted. Please try again.");
+      return false;
+    }
+    const uid = currentUser.uid;
+    try {
+      await deleteUser(currentUser);
+    } catch {
+      // The data is already gone; sign out so the account can be finished off after signing in again
+      await signOut(auth).catch(() => undefined);
+      resetLocalAccountState();
+      forgetAccountSyncState(uid);
+      setAuthError(
+        'Your saved data was deleted, but the account itself could not be removed. Sign in again and choose Delete Account to finish.'
+      );
+      return true;
+    }
+    resetLocalAccountState();
+    forgetAccountSyncState(uid);
+    return true;
   };
 
   const selectedPlayer = useMemo(
@@ -1107,22 +1169,12 @@ export default function App() {
           {/* Zone 3: Account */}
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {user ? (
-              <>
-                <span
-                  className="hidden sm:block text-xs font-semibold text-slate-700 dark:text-slate-200 max-w-[160px] truncate"
-                  title={syncStatus}
-                >
-                  {user.displayName ?? 'Signed in'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-white/15 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  Sign Out
-                </button>
-              </>
+              <AccountMenu
+                user={user}
+                syncStatus={syncStatus}
+                onSignOut={() => void handleSignOut()}
+                onDeleteAccount={handleDeleteAccount}
+              />
             ) : (
               <button
                 type="button"
@@ -1204,7 +1256,7 @@ export default function App() {
       )}
 
       {/* Main Content Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-2.5 sm:pt-4 pb-24 md:pb-10">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-2.5 sm:pt-4 pb-8 md:pb-10">
         <Suspense fallback={<ScreenLoading />}>
         {selectedPlayer && (
           <PlayerDetailModal
@@ -1292,13 +1344,29 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Quiet Desktop Footer */}
-      <footer className="hidden md:block border-t border-slate-200 dark:border-white/8 py-6">
-        <div className="max-w-7xl mx-auto px-6 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Courtline · Basketball Player Analytics &amp; Live Night-Game Tracker</span>
-          <span>
-            {seasonLabel} Season · {players.length} Players · All 30 Franchises
-          </span>
+      {/* Footer: legal links and disclaimer. Shown on phones too; the bottom padding clears the mobile tab bar. */}
+      <footer className="border-t border-slate-200 dark:border-white/8 pt-6 pb-24 md:pb-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+            <span>Courtline · Basketball Player Analytics &amp; Live Night-Game Tracker</span>
+            <span>
+              {seasonLabel} Season · {players.length} Players · All 30 Franchises
+            </span>
+          </div>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+            <p className="leading-relaxed">
+              Not affiliated with or endorsed by the NBA, its teams or players. Team names identify teams only.
+              &ldquo;Est. PER&rdquo; is estimated from box-score averages, not the official statistic.
+            </p>
+            <nav aria-label="Legal" className="flex gap-4 shrink-0">
+              <a href="/privacy.html" className="hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline">
+                Privacy Policy
+              </a>
+              <a href="/terms.html" className="hover:text-slate-900 dark:hover:text-white underline-offset-2 hover:underline">
+                Terms of Use
+              </a>
+            </nav>
+          </div>
         </div>
       </footer>
 

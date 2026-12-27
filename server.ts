@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NBA_PLAYERS, FALLBACK_SEASON_LABEL } from './src/data/nbaPlayers';
+import firebaseConfig from './firebase-applet-config.json';
 import {
   buildOpponentSplitFromRecentGames,
   extractPlayerPlusMinusMap,
@@ -356,7 +357,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.disable('x-powered-by');
-  app.use(securityHeaders(isProd));
+  app.use(securityHeaders(isProd, { authDomain: firebaseConfig.authDomain }));
   // req.ip (used for rate limiting) is only the real client when this matches the deployment. See parseTrustProxy.
   app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY, isProd));
 

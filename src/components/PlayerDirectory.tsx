@@ -499,9 +499,10 @@ export const PlayerDirectory: React.FC<PlayerDirectoryProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSort('per')}
+                      title="Estimated from box-score averages; not the official PER"
                       className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
                     >
-                      PER
+                      Est. PER
                       <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </th>

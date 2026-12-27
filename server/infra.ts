@@ -159,10 +159,11 @@ export interface RateLimiterOptions {
  * Fixed-window, per-client request limiter. Clients are keyed by `req.ip`, which is only the real
  * client address when Express `trust proxy` matches your deployment (see parseTrustProxy).
  */
-export function createRateLimiter(options: RateLimiterOptions): RequestHandler {
+export function createRateLimiter(options: RateLimiterOptions): RequestHandler & { trackedClients(): number } {
   const now = options.now ?? Date.now;
   const maxKeys = options.maxKeys ?? 10_000;
   const windows = new Map<string, { count: number; resetAt: number }>();
+  let lastExpirySweep = now();
 
   const sweep = (t: number): void => {
     for (const [key, w] of windows) {
@@ -176,8 +177,16 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler {
     }
   };
 
-  return (req: Request, res: Response, next: NextFunction) => {
+  const limiter = (req: Request, res: Response, next: NextFunction) => {
     const t = now();
+    // Forget finished windows at least once per window, so a client's IP isn't kept in memory for longer
+    // than a couple of windows after their last request (the privacy policy relies on this)
+    if (t - lastExpirySweep >= options.windowMs) {
+      lastExpirySweep = t;
+      for (const [k, w] of windows) {
+        if (w.resetAt <= t) windows.delete(k);
+      }
+    }
     const key = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     let w = windows.get(key);
     if (!w || w.resetAt <= t) {
@@ -199,6 +208,7 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler {
     }
     next();
   };
+  return Object.assign(limiter, { trackedClients: () => windows.size });
 }
 
 /**
@@ -218,16 +228,46 @@ export function parseTrustProxy(value: string | undefined, isProd: boolean): boo
 }
 
 /**
- * Baseline security headers for every response. HSTS is only sent in production, where the site is served
- * over HTTPS. Framing is not blocked, because AI Studio previews the app inside an iframe.
+ * Content Security Policy for the production site: which origins the page may load scripts, styles, fonts,
+ * frames and connections from. Covers Firebase Auth's Google sign-in popup (apis.google.com plus an iframe
+ * on the auth domain), Firestore and the other Firebase APIs (*.googleapis.com), Google Fonts, and the
+ * reCAPTCHA pieces Firebase App Check uses once it is turned on.
+ * 'unsafe-inline' for styles is needed by React style props and the charts. frame-ancestors is left out on
+ * purpose: AI Studio previews the app inside an iframe.
  */
-export function securityHeaders(isProd: boolean): RequestHandler {
+export function buildContentSecurityPolicy(authDomain: string): string {
+  const auth = `https://${authDomain}`;
+  const recaptcha = 'https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/';
+  return [
+    "default-src 'self'",
+    `script-src 'self' https://apis.google.com ${recaptcha}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    `connect-src 'self' https://*.googleapis.com https://apis.google.com ${auth} https://fonts.googleapis.com https://fonts.gstatic.com https://www.google.com/recaptcha/`,
+    `frame-src ${auth} https://accounts.google.com https://www.google.com/recaptcha/ https://recaptcha.google.com`,
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
+}
+
+/**
+ * Baseline security headers for every response. HSTS and the Content Security Policy are only sent in
+ * production: the site is served over HTTPS there, and the development server needs inline scripts for
+ * hot reload. Framing is not blocked, because AI Studio previews the app inside an iframe.
+ */
+export function securityHeaders(isProd: boolean, options: { authDomain?: string } = {}): RequestHandler {
+  const csp = isProd && options.authDomain ? buildContentSecurityPolicy(options.authDomain) : null;
   return (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    if (csp) res.setHeader('Content-Security-Policy', csp);
     next();
   };
 }
