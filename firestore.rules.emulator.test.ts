@@ -23,6 +23,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -255,5 +256,35 @@ describe('users/{userId}/comparisons/{comparisonId}', () => {
     await assertFails(getDocs(collection(attacker, 'users', 'victim', 'comparisons')));
     await assertFails(getDoc(doc(attacker, 'users', 'victim', 'comparisons', 'c0')));
     await assertFails(deleteDoc(doc(attacker, 'users', 'victim', 'comparisons', 'c0')));
+  });
+});
+
+describe('account deletion (Delete Account in the app)', () => {
+  /** Same steps as deleteCloudAccountData: every comparison plus the profile, in one batch. */
+  async function deleteAll(db: Firestore, uid: string) {
+    const comparisons = await getDocs(collection(db, 'users', uid, 'comparisons'));
+    const batch = writeBatch(db);
+    for (const d of comparisons.docs) batch.delete(d.ref);
+    batch.delete(doc(db, 'users', uid));
+    await batch.commit();
+  }
+
+  it('lets the owner delete their profile and all comparisons in one batch', async () => {
+    await createProfile('alice');
+    const db = dbAs('alice');
+    for (const id of ['c0', 'c1', 'c2']) {
+      await assertSucceeds(setDoc(doc(db, 'users', 'alice', 'comparisons', id), comparison('alice', id)));
+    }
+    await assertSucceeds(deleteAll(db, 'alice'));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const admin = ctx.firestore() as unknown as Firestore;
+      assert.equal((await getDoc(doc(admin, 'users', 'alice'))).exists(), false);
+      assert.equal((await getDocs(collection(admin, 'users', 'alice', 'comparisons'))).size, 0);
+    });
+  });
+
+  it('blocks deleting another user’s profile', async () => {
+    await createProfile('victim');
+    await assertFails(deleteDoc(doc(dbAs('attacker'), 'users', 'victim')));
   });
 });

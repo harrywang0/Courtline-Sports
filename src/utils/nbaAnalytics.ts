@@ -179,7 +179,8 @@ export const METRIC_LABELS: Record<TrendMetricKey, string> = {
   fgPct: 'Field Goal %',
   threePct: '3-Point %',
   tsPct: 'True Shooting %',
-  per: 'Player Efficiency (PER)',
+  // Calculated from box-score averages with a simplified formula, not the official PER
+  per: 'Estimated PER',
 };
 
 function round1(val: number): number {

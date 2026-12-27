@@ -582,7 +582,9 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
                           ? '3P%'
                           : m === 'tsPct'
                             ? 'TS%'
-                            : m.toUpperCase()}
+                            : m === 'per'
+                              ? 'Est. PER'
+                              : m.toUpperCase()}
                     </button>
                   ))}
                 </div>
@@ -1945,7 +1947,7 @@ export const PlayerDetailModal: React.FC<PlayerDetailModalProps> = ({
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{inspectedTrendPoint.per.toFixed(1)}</p>
-                  <p className="text-[10px] font-sans text-slate-500 dark:text-slate-400">PER</p>
+                  <p className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Est. PER</p>
                 </div>
               </div>
             </CenteredChartInspector>

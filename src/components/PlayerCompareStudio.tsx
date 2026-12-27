@@ -272,7 +272,7 @@ export const PlayerCompareStudio: React.FC<PlayerCompareStudioProps> = ({
       { metric: 'RPG', key: 'rpg' },
       { metric: 'APG', key: 'apg' },
       { metric: '3PT', key: 'tpm' },
-      { metric: 'PER', key: 'per' },
+      { metric: 'Est. PER', key: 'per' },
       { metric: 'MPG', key: 'mpg' },
     ];
     return cats.map((c) => ({

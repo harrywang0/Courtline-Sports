@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -115,6 +116,12 @@ export function isComparisonsDirty(uid: string): boolean {
  * "win" on the next sign-in and delete the account's cloud comparisons. */
 export function clearComparisonsDirty(uid: string): void {
   writeFlag(comparisonsDirtyKey(uid), false);
+}
+
+/** Forget this browser's sync bookkeeping for an account (used once the account is deleted). */
+export function forgetAccountSyncState(uid: string): void {
+  writeFlag(comparisonsDirtyKey(uid), false);
+  writeFlag(comparisonsSyncedKey(uid), false);
 }
 
 // The account the local copy of preferences and comparisons belongs to. Local data is shared by everyone
@@ -396,4 +403,22 @@ export async function reconcileCloudComparisons(
   writeFlag(comparisonsDirtyKey(user.uid), false);
   writeFlag(comparisonsSyncedKey(user.uid), true);
   return loadCloudComparisons(user);
+}
+
+/**
+ * Delete everything stored in Firestore for this account: every saved comparison and the preferences
+ * document. One batch, so it either all goes or nothing does. The comparisons' delete rule checks that the
+ * parent profile exists, and rules see the state from before the batch, so deleting both together is allowed.
+ */
+export async function deleteCloudAccountData(user: User): Promise<void> {
+  const path = `users/${user.uid}`;
+  try {
+    const comparisons = await getDocs(collection(db, 'users', user.uid, 'comparisons'));
+    const batch = writeBatch(db);
+    for (const d of comparisons.docs) batch.delete(d.ref);
+    batch.delete(doc(db, 'users', user.uid));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
