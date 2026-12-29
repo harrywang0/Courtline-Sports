@@ -18,7 +18,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Bookmark, Trash2 } from 'lucide-react';
 import { NBA_TEAMS, NBA_TEAM_LIST } from '../data/nbaTeams';
 import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import type {
@@ -74,6 +73,20 @@ const FORM_METRICS: { key: FormMetricKey; label: string; shortLabel: string }[] 
   { key: 'ast', label: 'Assists', shortLabel: 'AST' },
   { key: 'tpm', label: '3PT', shortLabel: '3PT' },
 ];
+const COMPACT_ROW_LABELS: Record<string, string> = {
+  ppg: 'Points',
+  rpg: 'Rebounds',
+  apg: 'Assists',
+  spg: 'Steals',
+  bpg: 'Blocks',
+  fgPct: 'FG %',
+  threePct: '3PT %',
+  ftPct: 'FT %',
+  tsPct: 'TS %',
+  per: 'PER',
+  mpg: 'Minutes',
+  tov: 'Turnovers',
+};
 
 function formatSignedDelta(delta: number | null, unit = ''): string {
   if (delta === null) return '—';
@@ -82,27 +95,19 @@ function formatSignedDelta(delta: number | null, unit = ''): string {
 }
 
 export const PlayerCompareStudio: React.FC<PlayerCompareStudioProps> = ({
-  players,
   seasonLabel,
   isLoadingHistory = false,
   focusPlayer,
   focusMatchup,
-  savedComparisons,
   isDark,
-  isSignedIn,
-  onSelectFocusPlayer,
-  onSaveComparison,
-  onDeleteComparison,
   onSelectPlayerDetail,
 }) => {
   const isMobile = useIsMobileViewport();
-  const [baselineScope, setBaselineScope] = useState<'season' | 'career'>('season');
+  const [baselineScope] = useState<'season' | 'career'>('season');
   const [customOpponent, setCustomOpponent] = useState<string | null>(null);
   const [selectedFormMetrics, setSelectedFormMetrics] = useState<FormMetricKey[]>(['pts']);
   const [chartMode, setChartMode] = useState<'bars' | 'trend'>('bars');
   const [trendMetric, setTrendMetric] = useState<TrendMetricKey>('ppg');
-  const [presetName, setPresetName] = useState('');
-  const [saveError, setSaveError] = useState('');
   const [selectedLast6Key, setSelectedLast6Key] = useState<string | null>(null);
   const [selectedBarMetric, setSelectedBarMetric] = useState<string | null>(null);
   const [selectedSeasonTrend, setSelectedSeasonTrend] = useState<string | null>(null);
@@ -305,44 +310,6 @@ export const PlayerCompareStudio: React.FC<PlayerCompareStudioProps> = ({
       { id: 'baseline', stats: baselineStats },
     ]);
   }, [vsTeamStats, baselineStats]);
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!focusPlayer) return;
-    const trimmed = presetName.trim();
-    if (trimmed.length < 2) {
-      setSaveError('Enter a name (at least 2 characters) to save this matchup.');
-      return;
-    }
-    setSaveError('');
-    // Encode [playerId, `team-${opponent}`] to stay 100% compatible with Firestore validation rules
-    onSaveComparison(trimmed, [focusPlayer.id, `team-${activeOpponent}`], baselineScope);
-    setPresetName('');
-  };
-
-  const handleLoadPreset = (preset: SavedComparisonPreset) => {
-    const firstId = preset.playerIds[0];
-    const secondId = preset.playerIds[1];
-    if (firstId && players.some((p) => p.id === firstId)) {
-      onSelectFocusPlayer(firstId);
-    }
-    if (secondId?.startsWith('team-')) {
-      const opp = secondId.slice(5);
-      if (NBA_TEAMS[opp]) {
-        setCustomOpponent(opp);
-      }
-    } else if (secondId) {
-      const legacySecond = players.find((p) => p.id === secondId);
-      if (legacySecond) {
-        setCustomOpponent(legacySecond.team);
-      }
-    }
-    if (preset.statScope === 'career') {
-      setBaselineScope('career');
-    } else {
-      setBaselineScope('season');
-    }
-  };
 
   const gridStroke = isDark ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
@@ -1209,6 +1176,154 @@ export const PlayerCompareStudio: React.FC<PlayerCompareStudioProps> = ({
         </div>
       </section>
 
+      {/* Player vs Team Breakdown + Season-by-Season History (directly after Last 6 Games History) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+        {/* Compact 5-Column Player vs Team Breakdown Table */}
+        <section
+          className={`${
+            activeSplit && activeSplit.bySeason.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'
+          } rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] overflow-hidden`}
+        >
+          <div className="px-3 sm:px-4 py-3 sm:py-3.5 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                {focusPlayer.name} vs {oppTeamInfo ? `${oppTeamInfo.city} ${oppTeamInfo.name}` : activeOpponent}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Historical averages vs {activeOpponent} compared to baselines.
+              </p>
+            </div>
+            {hasHistory && (
+              <span className="font-mono text-xs font-semibold text-[#EA580C] tabular-nums">
+                {activeSplit!.gamesPlayed} GP · {activeSplit!.seasonsSpan}
+              </span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto" data-testid="player-vs-team-table-wrap">
+            <table className="w-full text-[11px] sm:text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-white/10 text-[10px] sm:text-xs text-slate-500 dark:text-slate-400">
+                  <th className="py-2 sm:py-2.5 pl-3 pr-1 sm:pl-4 sm:pr-2 text-left font-medium">
+                    Category
+                  </th>
+                  <th className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-semibold text-[#EA580C] whitespace-nowrap">
+                    vs {activeOpponent}
+                  </th>
+                  <th className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-medium whitespace-nowrap">
+                    {seasonLabel}
+                  </th>
+                  <th className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-medium whitespace-nowrap">
+                    Career
+                  </th>
+                  <th className="py-2 sm:py-2.5 pl-1 pr-3 sm:pl-1.5 sm:pr-4 xl:pl-2 text-right font-medium whitespace-nowrap">
+                    Diff
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/8">
+                {comparisonRows.map((row) => (
+                  <tr key={row.key}>
+                    <td className="py-2 sm:py-2.5 pl-3 pr-1 sm:pl-4 sm:pr-2 text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap">
+                      <span className="sm:hidden lg:inline xl:hidden">
+                        {COMPACT_ROW_LABELS[row.key] ?? row.label}
+                      </span>
+                      <span className="hidden sm:inline lg:hidden xl:inline">{row.label}</span>
+                    </td>
+                    <td className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+                      {row.vsTeam !== null ? `${row.vsTeam.toFixed(1)}${row.unit}` : '—'}
+                    </td>
+                    <td className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      {row.seasonAvg.toFixed(1)}
+                      {row.unit}
+                    </td>
+                    <td className="py-2 sm:py-2.5 px-1 sm:px-1.5 xl:px-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {row.careerAvg.toFixed(1)}
+                      {row.unit}
+                    </td>
+                    <td
+                      className={`py-2 sm:py-2.5 pl-1 pr-3 sm:pl-1.5 sm:pr-4 xl:pl-2 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        row.delta === null
+                          ? 'text-slate-400'
+                          : row.isFavorable
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {formatSignedDelta(row.delta, row.unit)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Season-by-Season Breakdown vs Opponent */}
+        {activeSplit && activeSplit.bySeason.length > 0 && (
+          <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-white/10">
+              <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Season-by-Season History vs {activeOpponent}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Annual matchup splits for {focusPlayer.name} against {oppTeamInfo ? `${oppTeamInfo.city} ${oppTeamInfo.name}` : activeOpponent}.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 pl-4 pr-2 text-left font-medium">Season</th>
+                    <th className="py-2.5 px-2 text-right font-medium">GP</th>
+                    <th className="py-2.5 px-2 text-right font-medium">MPG</th>
+                    <th className="py-2.5 px-2 text-right font-medium">PPG</th>
+                    <th className="py-2.5 px-2 text-right font-medium">RPG</th>
+                    <th className="py-2.5 px-2 text-right font-medium">APG</th>
+                    <th className="py-2.5 px-2 text-right font-medium">FG%</th>
+                    <th className="py-2.5 px-2 text-right font-medium">3P%</th>
+                    <th className="py-2.5 pl-2 pr-4 text-right font-medium">TS%</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-white/8 font-mono tabular-nums">
+                  {[...activeSplit.bySeason].reverse().map((entry) => (
+                    <tr key={entry.season}>
+                      <td className="py-2.5 pl-4 pr-2 font-sans font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                        {entry.season}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
+                        {entry.gp}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
+                        {entry.mpg.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-700 dark:text-slate-200">
+                        {entry.ppg.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-700 dark:text-slate-200">
+                        {entry.rpg.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-700 dark:text-slate-200">
+                        {entry.apg.toFixed(1)}
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
+                        {entry.fgPct.toFixed(1)}%
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
+                        {entry.threePct.toFixed(1)}%
+                      </td>
+                      <td className="py-2.5 pl-2 pr-4 text-right text-slate-700 dark:text-slate-200">
+                        {entry.tsPct.toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </div>
+
       {/* Primary Visuals: Historical vs Opponent Averages/Trend + Impact Radar */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
         <section className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-3.5 sm:p-5 flex flex-col">
@@ -1531,246 +1646,6 @@ export const PlayerCompareStudio: React.FC<PlayerCompareStudioProps> = ({
             </ResponsiveContainer>
           </div>
         </section>
-      </div>
-
-      {/* Statistical Breakdown vs Opponent (Compact Left) + Season History, Recent Meetings & Saved Matchups (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Compact 5-Column Player vs Team Breakdown Table */}
-        <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] overflow-hidden">
-          <div className="px-4 py-3.5 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-                {focusPlayer.name} vs {oppTeamInfo ? `${oppTeamInfo.city} ${oppTeamInfo.name}` : activeOpponent}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Historical averages vs {activeOpponent} compared to baselines.
-              </p>
-            </div>
-            {hasHistory && (
-              <span className="font-mono text-xs font-semibold text-[#EA580C] tabular-nums">
-                {activeSplit!.gamesPlayed} GP · {activeSplit!.seasonsSpan}
-              </span>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-4 pr-2 text-left font-medium">Category</th>
-                  <th className="py-2.5 px-2 text-right font-semibold text-[#EA580C] whitespace-nowrap">
-                    vs {activeOpponent}
-                  </th>
-                  <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
-                    {seasonLabel}
-                  </th>
-                  <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">
-                    Career
-                  </th>
-                  <th className="py-2.5 pl-2 pr-4 text-right font-medium whitespace-nowrap">
-                    Diff
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/8">
-                {comparisonRows.map((row) => (
-                  <tr key={row.key}>
-                    <td className="py-2.5 pl-4 pr-2 text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap">
-                      {row.label}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
-                      {row.vsTeam !== null ? `${row.vsTeam.toFixed(1)}${row.unit}` : '—'}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {row.seasonAvg.toFixed(1)}
-                      {row.unit}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                      {row.careerAvg.toFixed(1)}
-                      {row.unit}
-                    </td>
-                    <td
-                      className={`py-2.5 pl-2 pr-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
-                        row.delta === null
-                          ? 'text-slate-400'
-                          : row.isFavorable
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                      }`}
-                    >
-                      {formatSignedDelta(row.delta, row.unit)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Season-by-Season History + Recent Meetings + Saved Matchups */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Season-by-Season Breakdown vs Opponent */}
-          {activeSplit && activeSplit.bySeason.length > 0 && (
-            <section className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-slate-200 dark:border-white/10">
-                <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  Season-by-Season History vs {activeOpponent}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Annual matchup splits for {focusPlayer.name} against {oppTeamInfo ? `${oppTeamInfo.city} ${oppTeamInfo.name}` : activeOpponent}.
-                </p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 pl-4 pr-2 text-left font-medium">Season</th>
-                      <th className="py-2.5 px-2 text-right font-medium">GP</th>
-                      <th className="py-2.5 px-2 text-right font-medium">MPG</th>
-                      <th className="py-2.5 px-2 text-right font-medium">PPG</th>
-                      <th className="py-2.5 px-2 text-right font-medium">RPG</th>
-                      <th className="py-2.5 px-2 text-right font-medium">APG</th>
-                      <th className="py-2.5 px-2 text-right font-medium">FG%</th>
-                      <th className="py-2.5 px-2 text-right font-medium">3P%</th>
-                      <th className="py-2.5 pl-2 pr-4 text-right font-medium">TS%</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/8 font-mono tabular-nums">
-                    {[...activeSplit.bySeason].reverse().map((entry) => (
-                      <tr key={entry.season}>
-                        <td className="py-2.5 pl-4 pr-2 font-sans font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                          {entry.season}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
-                          {entry.gp}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
-                          {entry.mpg.toFixed(1)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-bold text-[#EA580C]">
-                          {entry.ppg.toFixed(1)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-700 dark:text-slate-200">
-                          {entry.rpg.toFixed(1)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-700 dark:text-slate-200">
-                          {entry.apg.toFixed(1)}
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
-                          {entry.fgPct.toFixed(1)}%
-                        </td>
-                        <td className="py-2.5 px-2 text-right text-slate-600 dark:text-slate-300">
-                          {entry.threePct.toFixed(1)}%
-                        </td>
-                        <td className="py-2.5 pl-2 pr-4 text-right text-slate-700 dark:text-slate-200">
-                          {entry.tsPct.toFixed(1)}%
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
-          {/* Saved Matchup Presets */}
-          <section className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-4 sm:p-5 space-y-4">
-            <div>
-              <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Saved Matchups
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isSignedIn
-                  ? 'Synced to your Firebase cloud profile'
-                  : 'Saved locally · Sign in to sync across devices'}
-              </p>
-            </div>
-
-            <form onSubmit={handleSave} className="space-y-2">
-              <label
-                htmlFor="preset-name"
-                className="text-xs font-medium text-slate-600 dark:text-slate-300 block"
-              >
-                Save current player vs team scout
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="preset-name"
-                  type="text"
-                  value={presetName}
-                  onChange={(e) => {
-                    setPresetName(e.target.value);
-                    if (saveError) setSaveError('');
-                  }}
-                  placeholder={`e.g. ${playerLastName} vs ${activeOpponent}`}
-                  maxLength={80}
-                  className="flex-1 min-h-[42px] px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0F14] text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA580C]"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[42px] px-3.5 rounded-lg bg-[#EA580C] text-white text-xs font-semibold hover:bg-[#DC4F08] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                  Save
-                </button>
-              </div>
-              {saveError && (
-                <p role="alert" className="text-xs text-rose-500">
-                  {saveError}
-                </p>
-              )}
-            </form>
-
-            <div className="divide-y divide-slate-100 dark:divide-white/8">
-              {savedComparisons.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                  No saved matchups yet. Bookmark any player vs opponent split for instant lookup.
-                </p>
-              ) : (
-                savedComparisons.map((preset) => {
-                  const p1 = players.find((p) => p.id === preset.playerIds[0]);
-                  const rawSecond = preset.playerIds[1] ?? '';
-                  const oppLabel = rawSecond.startsWith('team-')
-                    ? rawSecond.slice(5)
-                    : players.find((p) => p.id === rawSecond)?.team ?? '';
-                  const summaryLine = p1
-                    ? oppLabel
-                      ? `${p1.name} vs ${oppLabel}`
-                      : p1.name
-                    : preset.playerIds.join(' vs ');
-
-                  return (
-                    <div
-                      key={preset.id}
-                      className="py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleLoadPreset(preset)}
-                        className="text-left min-w-0 flex-1 group"
-                      >
-                        <p className="text-xs font-semibold text-slate-900 dark:text-white group-hover:text-[#EA580C] truncate">
-                          {preset.name}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {summaryLine} · {preset.updatedAt}
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete saved matchup ${preset.name}`}
-                        onClick={() => onDeleteComparison(preset.id)}
-                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-500 transition-colors shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </section>
-        </div>
       </div>
     </div>
   );
