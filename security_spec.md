@@ -11,6 +11,7 @@
 7. **Restricted Partial Updates**: Every `allow update` validates the full incoming entity via `isValid[Entity](incoming())` and restricts changed keys with a single `incoming().diff(existing()).affectedKeys().hasOnly([...editable fields])`. Checks are kept cheap because rules stop at 1,000 evaluated expressions (a full 30-player watchlist used to exceed it).
 8. **Verified by the emulator**: `npm run test:rules` runs every payload below against the real rules in the Firestore emulator (needs Java 25+).
 9. **Account Deletion**: The owner can delete their profile and every saved comparison in one batched write (the app's Delete Account). Comparison deletes check `parentUserExists`, which rules evaluate against the state before the batch, so deleting both together is allowed. No one else can delete them.
+10. **Empty Slots**: Reading or deleting a comparison slot that doesn't exist yet is allowed in the signed-in user's own folder (the app checks a slot before saving to it). An existing comparison must name the user as `ownerId`. Rules must never read `resource.data` on a missing document: that is an error, and errors deny the request.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 

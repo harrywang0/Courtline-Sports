@@ -189,6 +189,14 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // For reads and deletes of a comparison: an empty slot is fine (there is nothing in it to protect, and
+    // the path already limits it to the signed-in user's own folder); an existing one must name them as
+    // owner. Reading `resource.data` on an empty slot would be an error, and errors deny the request, which
+    // used to block the app's "does this slot exist yet?" check and so every new save.
+    function isMissingOrOwnComparison() {
+      return resource == null || existing().ownerId == request.auth.uid;
+    }
+
     function parentUserExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
     }
@@ -239,7 +247,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(comparisonId) &&
           parentUserExists(userId) &&
-          existing().ownerId == request.auth.uid;
+          isMissingOrOwnComparison();
 
         // The path already scopes this to the signed-in user's own subcollection.
         allow list: if isOwner(userId) &&
@@ -273,7 +281,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(comparisonId) &&
           parentUserExists(userId) &&
-          existing().ownerId == request.auth.uid;
+          isMissingOrOwnComparison();
       }
     }
   }
