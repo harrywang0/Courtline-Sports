@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, LogOut, Trash2 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
@@ -49,9 +50,12 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({ user, syncStatus, onSi
 
   const handleConfirmDelete = async () => {
     setDeleting(true);
-    const deleted = await onDeleteAccount();
-    setDeleting(false);
-    if (deleted) setConfirmingDelete(false);
+    try {
+      const deleted = await onDeleteAccount();
+      if (deleted) setConfirmingDelete(false);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const itemClass =
@@ -119,45 +123,54 @@ export const AccountMenu: React.FC<AccountMenuProps> = ({ user, syncStatus, onSi
         </div>
       )}
 
-      {confirmingDelete && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-account-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-        >
-          <div className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-6 space-y-4">
-            <h2
-              id="delete-account-title"
-              className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white"
+      {confirmingDelete &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => {
+              if (!deleting) setConfirmingDelete(false);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-account-title"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-6 space-y-4"
             >
-              Delete your account?
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              This permanently deletes your Courtline account and everything saved to it: your watchlist, saved
-              comparisons and settings. Google will ask you to confirm it&apos;s you. This can&apos;t be undone.
-            </p>
-            <div className="flex gap-2 justify-end">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setConfirmingDelete(false)}
-                className="min-h-[44px] px-4 rounded-lg border border-slate-200 dark:border-white/15 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-50"
+              <h2
+                id="delete-account-title"
+                className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white"
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => void handleConfirmDelete()}
-                className="min-h-[44px] px-4 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
-              >
-                {deleting ? 'Deleting…' : 'Delete Account'}
-              </button>
+                Delete your account?
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                This permanently deletes your Courtline account and everything saved to it: your watchlist, saved
+                comparisons and settings. Google will ask you to confirm it&apos;s you. This can&apos;t be undone.
+              </p>
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="min-h-[44px] px-4 rounded-lg border border-slate-200 dark:border-white/15 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="min-h-[44px] px-4 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
+                >
+                  {deleting ? 'Deleting…' : 'Delete Account'}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

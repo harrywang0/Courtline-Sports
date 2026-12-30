@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -9,6 +10,15 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showIOSGuide]);
 
   if (isInstalled) {
     return (
@@ -52,52 +62,59 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         {compact ? 'Install' : isIOS ? 'Install on iOS' : 'Mobile App Setup'}
       </button>
 
-      {showIOSGuide && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pwa-install-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-        >
-          <div className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-6 space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <h3
-                id="pwa-install-title"
-                className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100"
-              >
-                Install Courtline
-              </h3>
+      {showIOSGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setShowIOSGuide(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pwa-install-title"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121821] p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <h3
+                  id="pwa-install-title"
+                  className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100"
+                >
+                  Install Courtline
+                </h3>
+                <button
+                  type="button"
+                  aria-label="Close install instructions"
+                  onClick={() => setShowIOSGuide(false)}
+                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <ol className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 list-decimal pl-5 leading-relaxed">
+                <li>
+                  On iPhone or iPad Safari, tap the <strong>Share</strong> icon in the toolbar.
+                </li>
+                <li>
+                  Scroll down and select <strong>Add to Home Screen</strong>.
+                </li>
+                <li>
+                  On Android or Desktop Chrome, open the browser menu and select{' '}
+                  <strong>Install App</strong>.
+                </li>
+              </ol>
               <button
                 type="button"
-                aria-label="Close install instructions"
                 onClick={() => setShowIOSGuide(false)}
-                className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                className="w-full min-h-[44px] rounded-lg bg-[#EA580C] text-white text-sm font-semibold hover:bg-[#DC4F08] transition-colors"
               >
-                <X className="w-5 h-5" />
+                Done
               </button>
             </div>
-            <ol className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 list-decimal pl-5 leading-relaxed">
-              <li>
-                On iPhone or iPad Safari, tap the <strong>Share</strong> icon in the toolbar.
-              </li>
-              <li>
-                Scroll down and select <strong>Add to Home Screen</strong>.
-              </li>
-              <li>
-                On Android or Desktop Chrome, open the browser menu and select{' '}
-                <strong>Install App</strong>.
-              </li>
-            </ol>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="w-full min-h-[44px] rounded-lg bg-[#EA580C] text-white text-sm font-semibold hover:bg-[#DC4F08] transition-colors"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 };
