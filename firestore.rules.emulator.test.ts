@@ -288,3 +288,43 @@ describe('account deletion (Delete Account in the app)', () => {
     await assertFails(deleteDoc(doc(dbAs('attacker'), 'users', 'victim')));
   });
 });
+
+describe('the app’s own comparison save and delete steps', () => {
+  // saveCloudComparison reads the slot first, then creates it or updates it depending on whether it exists
+  async function saveLikeTheApp(db: Firestore, uid: string, id: string, name: string) {
+    const ref = doc(db, 'users', uid, 'comparisons', id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, comparison(uid, id, { name }));
+    } else {
+      await updateDoc(ref, { name, playerIds: ['nikola-jokic', 'luka-doncic'], statScope: 'season', updatedAt: serverTimestamp() });
+    }
+  }
+
+  it('lets the owner read an empty slot (the check before saving)', async () => {
+    await createProfile('alice');
+    const snap = await assertSucceeds(getDoc(doc(dbAs('alice'), 'users', 'alice', 'comparisons', 'c5')));
+    assert.equal(snap.exists(), false);
+  });
+
+  it('saves a brand-new comparison, then updates it, the way the app does', async () => {
+    await createProfile('alice');
+    const db = dbAs('alice');
+    await assertSucceeds(saveLikeTheApp(db, 'alice', 'c0', 'First save'));
+    await assertSucceeds(saveLikeTheApp(db, 'alice', 'c0', 'Renamed'));
+    const snap = await getDoc(doc(db, 'users', 'alice', 'comparisons', 'c0'));
+    assert.equal(snap.data()?.name, 'Renamed');
+  });
+
+  it('lets the owner delete a comparison that was never saved to the cloud', async () => {
+    await createProfile('alice');
+    await assertSucceeds(deleteDoc(doc(dbAs('alice'), 'users', 'alice', 'comparisons', 'c7')));
+  });
+
+  it('still blocks reading or deleting another user’s slots, empty or not', async () => {
+    await createProfile('victim');
+    const attacker = dbAs('attacker');
+    await assertFails(getDoc(doc(attacker, 'users', 'victim', 'comparisons', 'c5')));
+    await assertFails(deleteDoc(doc(attacker, 'users', 'victim', 'comparisons', 'c5')));
+  });
+});
