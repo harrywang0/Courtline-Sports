@@ -431,7 +431,7 @@ describe('ESPN NBA API Parsers', () => {
     assert.equal(split.bySeason.length, 2);
   });
 
-  it('excludes yesterday games while preserving today games including late-night ET tipoffs', () => {
+  it('excludes yesterday and tomorrow games while preserving today games including late-night ET tipoffs', () => {
     // 2026-12-08T22:00Z is 5:00 PM EST on Dec 8
     assert.equal(formatNbaEasternDateParam(new Date('2026-12-08T22:00:00Z')), '20261208');
     // 2026-12-09T03:00Z is 10:00 PM EST on Dec 8 (still Dec 8 in NBA Eastern time!)
@@ -444,6 +444,7 @@ describe('ESPN NBA API Parsers', () => {
         { id: 'yesterday-late', date: '2026-12-08T02:00:00Z' },
         { id: 'today-early', date: '2026-12-09T00:00:00Z' },
         { id: 'today-late', date: '2026-12-09T03:30:00Z' },
+        { id: 'tomorrow-early', date: '2026-12-09T23:00:00Z' },
       ],
       '20261208'
     );
@@ -771,5 +772,70 @@ describe('ESPN NBA API Parsers', () => {
     assert.equal(sanitizeBroadcastLabel('ESPN'), 'ESPN');
     assert.equal(sanitizeBroadcastLabel(''), 'League Pass');
     assert.equal(sanitizeBroadcastLabel(undefined), 'League Pass');
+  });
+
+  it('formats evening and New Year’s Eve NBA game dates in US Eastern time rather than UTC', () => {
+    // 2026-12-09T00:30:00Z is Dec 8 at 7:30 PM EST; 2027-01-01T00:30:00Z is Dec 31, 2026 at 7:30 PM EST
+    const scoreboardGames = parseEspnScoreboardEvents([
+      { id: '1', date: '2026-12-09T00:30:00Z', competitions: [{ competitors: [{ homeAway: 'away', score: '--', team: { abbreviation: 'LAL' } }, { homeAway: 'home', score: '0', team: { abbreviation: 'BOS' } }] }] },
+      { id: '2', date: '2027-01-01T00:30:00Z', competitions: [{ competitors: [{ homeAway: 'away', score: '105', team: { abbreviation: 'DEN' } }, { homeAway: 'home', score: '100', team: { abbreviation: 'OKC' } }] }] },
+    ]);
+    assert.equal(scoreboardGames[0].gameDate, 'Dec 8');
+    assert.equal(scoreboardGames[0].awayScore, 0);
+    assert.equal(scoreboardGames[1].gameDate, 'Dec 31');
+
+    const names = [
+      'minutes',
+      'fieldGoalsMade-fieldGoalsAttempted',
+      'threePointFieldGoalsMade-threePointFieldGoalsAttempted',
+      'totalRebounds',
+      'assists',
+      'steals',
+      'blocks',
+      'turnovers',
+      'points',
+    ];
+    const logRaw = {
+      names,
+      events: {
+        '501': {
+          atVs: 'vs',
+          gameDate: '2027-01-01T00:30:00.000+00:00',
+          score: '112-104',
+          gameResult: 'W',
+          opponent: { abbreviation: 'BOS' },
+        },
+      },
+      seasonTypes: [
+        {
+          displayName: '2026-27 Regular Season',
+          categories: [{ events: [{ eventId: '501', stats: ['34', '10-20', '2-6', '8', '7', '1', '0', '2', '26'] }] }],
+        },
+      ],
+    };
+    const recent = parseEspnAthleteGameLog(logRaw);
+    assert.equal(recent.last10[0].date, 'Dec 31');
+
+    const oppLogs = parseEspnOpponentGameLogs([logRaw], 'BOS', 6);
+    assert.equal(oppLogs[0].date, "Dec 31, '26");
+  });
+
+  it('preserves all 15 games on a full 30-team NBA slate', () => {
+    const events = Array.from({ length: 15 }, (_, idx) => ({
+      id: `game-${idx + 1}`,
+      date: '2026-12-09T00:30:00Z',
+      competitions: [
+        {
+          status: { type: { state: 'pre', shortDetail: '7:30 PM ET' } },
+          competitors: [
+            { homeAway: 'away', score: '0', team: { abbreviation: 'LAL' } },
+            { homeAway: 'home', score: '0', team: { abbreviation: 'BOS' } },
+          ],
+        },
+      ],
+    }));
+    const games = parseEspnScoreboardEvents(events);
+    assert.equal(games.length, 15);
+    assert.equal(games[14].espnEventId, 'game-15');
   });
 });
