@@ -260,12 +260,15 @@ describe('users/{userId}/comparisons/{comparisonId}', () => {
 });
 
 describe('account deletion (Delete Account in the app)', () => {
-  /** Same steps as deleteCloudAccountData: every comparison plus the profile, in one batch. */
+  /** Same steps as deleteCloudAccountData: skip when no profile exists, else delete every comparison plus the profile in one batch. */
   async function deleteAll(db: Firestore, uid: string) {
+    const profileRef = doc(db, 'users', uid);
+    const profileSnap = await getDoc(profileRef);
+    if (!profileSnap.exists()) return;
     const comparisons = await getDocs(collection(db, 'users', uid, 'comparisons'));
     const batch = writeBatch(db);
     for (const d of comparisons.docs) batch.delete(d.ref);
-    batch.delete(doc(db, 'users', uid));
+    batch.delete(profileRef);
     await batch.commit();
   }
 
@@ -281,6 +284,11 @@ describe('account deletion (Delete Account in the app)', () => {
       assert.equal((await getDoc(doc(admin, 'users', 'alice'))).exists(), false);
       assert.equal((await getDocs(collection(admin, 'users', 'alice', 'comparisons'))).size, 0);
     });
+  });
+
+  it('succeeds cleanly when the owner has no profile document yet', async () => {
+    await assertSucceeds(deleteAll(dbAs('brand-new'), 'brand-new'));
+    await assertSucceeds(deleteAll(dbAs('unverified', false), 'unverified'));
   });
 
   it('blocks deleting another user’s profile', async () => {
