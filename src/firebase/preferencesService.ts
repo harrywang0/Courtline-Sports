@@ -407,16 +407,20 @@ export async function reconcileCloudComparisons(
 
 /**
  * Delete everything stored in Firestore for this account: every saved comparison and the preferences
- * document. One batch, so it either all goes or nothing does. The comparisons' delete rule checks that the
- * parent profile exists, and rules see the state from before the batch, so deleting both together is allowed.
+ * document. One batch, so it either all goes or nothing does. The comparisons' list and delete rules
+ * require the parent profile to exist, so if no profile document was ever written (e.g. initial sync
+ * failed or was offline), skip Firestore cleanup and let Firebase Auth deletion proceed.
  */
 export async function deleteCloudAccountData(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   try {
+    const profileRef = doc(db, 'users', user.uid);
+    const profileSnap = await getDoc(profileRef);
+    if (!profileSnap.exists()) return;
     const comparisons = await getDocs(collection(db, 'users', user.uid, 'comparisons'));
     const batch = writeBatch(db);
     for (const d of comparisons.docs) batch.delete(d.ref);
-    batch.delete(doc(db, 'users', user.uid));
+    batch.delete(profileRef);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
