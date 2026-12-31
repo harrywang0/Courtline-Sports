@@ -463,12 +463,21 @@ function formatShortDate(iso?: string, includeYear = false): string {
   if (!iso) return 'Recent';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Recent';
+  // NBA game dates follow US Eastern time; evening tipoffs (7-10:30 PM ET) fall on the next UTC day
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    ...(includeYear ? { year: '2-digit' } : {}),
+  }).formatToParts(d);
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  if (!month || !day) return 'Recent';
   if (includeYear) {
-    const monthDay = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-    const yr = String(d.getUTCFullYear()).slice(-2);
-    return `${monthDay}, '${yr}`;
+    const yr = parts.find((p) => p.type === 'year')?.value;
+    return yr ? `${month} ${day}, '${yr}` : `${month} ${day}`;
   }
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${month} ${day}`;
 }
 
 function parseScoreMargin(score?: string, gameResult?: string): number {
@@ -743,7 +752,7 @@ export function filterScoreboardEventsForDate(
     const d = new Date(event.date);
     if (Number.isNaN(d.getTime())) return true;
     const eventEtDate = formatNbaEasternDateParam(d);
-    return eventEtDate >= targetDateParam;
+    return eventEtDate === targetDateParam;
   });
 }
 
@@ -751,7 +760,7 @@ export function parseEspnScoreboardEvents(
   events: EspnScoreboardEvent[],
   gameDateLabel?: string
 ): LiveGame[] {
-  return events.slice(0, 14).map((event) => {
+  return events.slice(0, 15).map((event) => {
     const comp = event.competitions?.[0];
     const away = comp?.competitors?.find((c) => c.homeAway === 'away');
     const home = comp?.competitors?.find((c) => c.homeAway === 'home');
@@ -770,8 +779,8 @@ export function parseEspnScoreboardEvents(
           : isOvertime
             ? `OT${period > 5 ? period - 4 : ''}`
             : `Q${period || 1}`;
-    const awayScore = Number(away?.score ?? 0);
-    const homeScore = Number(home?.score ?? 0);
+    const awayScore = toNumber(away?.score);
+    const homeScore = toNumber(home?.score);
     const isCloseGame =
       status === 'live' && period >= 4 && Math.abs(awayScore - homeScore) <= 5;
     const city = comp?.venue?.address?.city;
